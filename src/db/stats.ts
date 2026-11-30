@@ -4,6 +4,9 @@ import { db } from ".";
 
 export type Kind = "disc" | "streaming" | "cinema" | "tv" | "download" | "other";
 
+/** A person in a Stats list: films (each once), their logged watches, and (every-film view) how many were never logged. */
+export type PersonCount = { id: number; name: string; films: number; watches: number; never?: number };
+
 export type WatchStats = {
   totals: {
     watches: number; films: number; rewatches: number; disc: number; first: string | null; last: string | null;
@@ -15,10 +18,10 @@ export type WatchStats = {
   perYear: { year: number; kind: Kind; n: number }[];
   decades: { decade: number; watches: number; owned: number }[];
   /** films; watches = logged watches of them; never = films seen but never logged (every-film view only). */
-  directors: { name: string; films: number; watches: number; never?: number }[];
-  actors: { name: string; films: number; watches: number; never?: number }[];
+  directors: PersonCount[];
+  actors: PersonCount[];
   /** Women in the cast (TMDB gender); actors above are everyone else. */
-  actresses: { name: string; films: number; watches: number; never?: number }[];
+  actresses: PersonCount[];
   /** Films in each genre (each film once), with their logged watches. */
   genres: { name: string; films: number; watches: number; never?: number }[];
   rewatched: { title: string; year: number | null; times: number }[];
@@ -44,12 +47,12 @@ export async function watchStats(year?: number, basis: Basis = "log"): Promise<W
 
   const people = (who: SQL) => seen
     ? run<WatchStats["actors"][number]>(sql`
-        select p.name, count(distinct s.film_key)::int as films, coalesce(sum(s.times_watched), 0)::int as watches,
+        select p.tmdb_person_id as id, p.name, count(distinct s.film_key)::int as films, coalesce(sum(s.times_watched), 0)::int as watches,
           count(distinct s.film_key) filter (where s.times_watched = 0)::int as never
         from ${seenFilms} s join film_credits c on c.tmdb_id = s.tmdb_id join people p on p.tmdb_person_id = c.person_id
         where ${who} group by p.tmdb_person_id, p.name order by films desc, watches desc, p.name limit ${TOP}`)
     : run<WatchStats["actors"][number]>(sql`
-        select p.name, count(distinct w.tmdb_id)::int as films, count(*)::int as watches
+        select p.tmdb_person_id as id, p.name, count(distinct w.tmdb_id)::int as films, count(*)::int as watches
         from watches w join film_credits c on c.tmdb_id = w.tmdb_id join people p on p.tmdb_person_id = c.person_id
         where ${inYear} and ${who} group by p.tmdb_person_id, p.name order by films desc, watches desc, p.name limit ${TOP}`);
   const castTop = (women: boolean) => people(sql`c.role = 'cast' and ${women ? sql`p.gender = 1` : sql`coalesce(p.gender, 0) <> 1`}`);
@@ -102,4 +105,101 @@ export async function watchStats(year?: number, basis: Basis = "log"): Promise<W
   ]);
 
   return { totals: totals[0], perYear, decades, directors, actors, actresses, genres, rewatched, shelf: shelf[0] };
+}
+
+export type PersonRole = {
+  role: "Actor" | "Actress" | "Director";
+  films: number; watches: number; never?: number;
+  /** Position in the full list behind the Stats top 10 (by films), how many share it, and how many are in that list. */
+  rank: number; tied: number; of: number;
+};
+export type PersonFilm = {
+  title: string; year: number | null; watches: number; lastWatched: string | null;
+  /** Their part: the character played, or "Director". */
+  part: string | null;
+  /** Where to open it: your copy if you own one, else the latest logged watch. */
+  href: string | null;
+};
+export type PersonLookup = {
+  person: { id: number; name: string; roles: PersonRole[]; films: PersonFilm[] } | null;
+  /** Other people matching the search, with their film counts. */
+  others: { id: number; name: string; films: number }[];
+};
+
+/**
+ * Stats for one person, by name (or TMDB person id when chosen from the matches), counted exactly as the
+ * Directors / Actors / Actresses lists are: the same films (log for a year or all time, or every film seen),
+ * top 10 billed cast, and their rank in the full list those top 10s are cut from.
+ */
+export async function personLookup(query: string, personId: number | undefined, year?: number, basis: Basis = "log"): Promise<PersonLookup> {
+  const q = query.trim();
+  if (!q && !personId) return { person: null, others: [] };
+  const run = <T>(s: SQL) => db.execute<T & Record<string, unknown>>(s).then((r) => r.rows as T[]);
+  // The films counted: one row each, with logged watches (in the year, for the log view).
+  const base = basis === "seen"
+    ? sql`select film_key, tmdb_id, title, release_year, times_watched as watches, last_watched from assistant_films where watched and tmdb_id is not null`
+    : sql`select film_key, max(tmdb_id) as tmdb_id, (array_agg(title order by watched_on desc))[1] as title, max(release_year) as release_year,
+            count(*)::int as watches, max(watched_on) as last_watched
+          from watches w where tmdb_id is not null and ${year ? sql`extract(year from watched_on)::int = ${year}` : sql`true`} group by film_key`;
+  const credited = sql`(c.role = 'cast' or c.job = 'Director')`;
+
+  const matches = await run<{ id: number; name: string; gender: number | null; films: number }>(sql`
+    with b as (${base})
+    select p.tmdb_person_id as id, p.name, p.gender, count(distinct b.film_key) filter (where ${credited})::int as films
+    from people p
+    left join film_credits c on c.person_id = p.tmdb_person_id
+    left join b on b.tmdb_id = c.tmdb_id
+    where ${personId ? sql`p.tmdb_person_id = ${personId}` : sql`(p.name ilike ${`%${q}%`} or word_similarity(${q}, p.name) > 0.6)`}
+    group by p.tmdb_person_id, p.name, p.gender
+    order by (lower(p.name) = lower(${q})) desc, films desc, p.name limit 8`);
+  const [chosen, ...others] = matches;
+  if (!chosen) return { person: null, others: [] };
+
+  const actress = chosen.gender === 1;
+  // Each list the person can be in, with the same rule as the Stats lists.
+  const lists: { role: PersonRole["role"]; cond: SQL }[] = [
+    { role: actress ? "Actress" : "Actor", cond: actress ? sql`c.role = 'cast' and p.gender = 1` : sql`c.role = 'cast' and coalesce(p.gender, 0) <> 1` },
+    { role: "Director", cond: sql`c.job = 'Director'` },
+  ];
+  const roles = (await Promise.all(lists.map(async ({ role, cond }) => {
+    const [r] = await run<Omit<PersonRole, "role">>(sql`
+      with b as (${base}),
+      agg as (
+        select c.person_id, count(distinct b.film_key)::int as films, coalesce(sum(b.watches), 0)::int as watches,
+          count(distinct b.film_key) filter (where b.watches = 0)::int as never
+        from b join film_credits c on c.tmdb_id = b.tmdb_id join people p on p.tmdb_person_id = c.person_id
+        where ${cond} group by c.person_id),
+      ranked as (
+        select *, rank() over (order by films desc)::int as rank, count(*) over (partition by films)::int as tied, count(*) over ()::int as of
+        from agg)
+      select films, watches, never, rank, tied, of from ranked where person_id = ${chosen.id}`);
+    if (!r) return null;
+    const out: PersonRole = { role, films: r.films, watches: r.watches, rank: r.rank, tied: r.tied, of: r.of };
+    if (basis === "seen") out.never = r.never;
+    return out;
+  }))).filter((r): r is PersonRole => r !== null);
+
+  const films = await run<{ title: string; year: number | null; watches: number; last_watched: string | null; part: string | null; item_id: string | null; watch_id: string | null }>(sql`
+    with b as (${base})
+    select b.title, b.release_year as year, b.watches::int, b.last_watched::text as last_watched,
+      string_agg(distinct case when c.job = 'Director' then 'Director' else c.character end, ' · ') as part,
+      (select i.id from items i join products p on p.id = i.product_id
+        where i.film_key = b.film_key and i.item_type = 'film' and p.location <> 'gone'
+        order by array_position(array['shelf', 'plex', 'loft'], p.location::text) limit 1) as item_id,
+      (select w.id from watches w where w.film_key = b.film_key order by w.watched_on desc, w.created_at desc limit 1) as watch_id
+    from b join film_credits c on c.tmdb_id = b.tmdb_id
+    where c.person_id = ${chosen.id} and ${credited}
+    group by b.film_key, b.title, b.release_year, b.watches, b.last_watched
+    order by b.release_year nulls last, b.title`);
+
+  return {
+    person: {
+      id: chosen.id, name: chosen.name, roles,
+      films: films.map((f) => ({
+        title: f.title, year: f.year, watches: f.watches, lastWatched: f.last_watched, part: f.part,
+        href: f.item_id ? `/item/${f.item_id}` : f.watch_id ? `/watches/${f.watch_id}` : null,
+      })),
+    },
+    others: others.filter((o) => o.films > 0),
+  };
 }
