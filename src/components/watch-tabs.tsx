@@ -13,7 +13,7 @@ const TABS = [
 export function WatchTabs({ active }: { active: (typeof TABS)[number]["key"] }) {
   return (
     <>
-    <Backdrop photo="cinema" />
+    <Backdrop set="watches" />
     <nav className="-mx-4 flex gap-1 overflow-x-auto px-4" aria-label="Watches">
       {TABS.map((t) => (
         <Link key={t.key} href={t.href} aria-current={active === t.key ? "page" : undefined}

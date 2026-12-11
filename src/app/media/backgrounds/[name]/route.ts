@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 /** The background photos there are. Anything else is a 404, so this can't be used to read other blobs. */
-const NAMES = new Set(["cinema-vert.webp", "cinema-horiz.webp"]);
+const NAMES = new Set(["cinema", "southbank", "imax"].flatMap((p) => [`${p}-vert.webp`, `${p}-horiz.webp`]));
 
 /**
  * Serves a background photo from the private `spinefindmedia/backgrounds` container, fetched with the

@@ -280,8 +280,10 @@ Two separate things:
 
 ## Background photos
 
-The Watches pages sit on a photo of the cinema (`src/components/backdrop.tsx`, brought in by the Watches tabs): the
-portrait shot on phones, the landscape one on wider screens, under a wash of the page colour. Originals live in
+The Watches pages sit on a photo of a cinema Tim goes to (`src/components/backdrop.tsx`, brought in by the Watches
+tabs): `cinema` (his local, at night), `southbank` (BFI Southbank from Waterloo Bridge) or `imax` (the BFI IMAX), changing
+on the hour so it stays put while you move between tabs. The portrait shot on phones, the landscape one on wider
+screens, under a wash of the page colour. WebP copies: 1080 px wide (vert) / 1920 px (horiz), quality 72, made with sharp. Originals live in
 `images/` (git-ignored, never pushed); compressed WebP copies go in the private `spinefindmedia/backgrounds` container
 and are served by `/media/backgrounds/[name]`, fetched with the container app's managed identity (Storage Blob Data
 Reader) and behind sign-in like every page. Locally the route reads `images/web/`. A new photo means adding its name to
