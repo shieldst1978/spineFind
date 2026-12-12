@@ -6,10 +6,18 @@ const SETS = {
   watches: ["cinema", "southbank", "imax"],
 } as const;
 
-/** Which photo of a set: changes on the hour, so it stays put while you move between a section's tabs. */
+/** Scrambles an hour number, so a given time of day doesn't always land on the same photo (24 is a multiple of 3). */
+function mix(n: number): number {
+  let x = n >>> 0;
+  x ^= x >>> 16; x = Math.imul(x, 0x45d9f3b) >>> 0;
+  x ^= x >>> 16; x = Math.imul(x, 0x45d9f3b) >>> 0;
+  return (x ^ (x >>> 16)) >>> 0;
+}
+
+/** Which photo of a set: changes on the hour (stays put while you move between a section's tabs), shuffled across days. */
 function current(set: keyof typeof SETS): string {
   const photos = SETS[set];
-  return photos[Math.floor(Date.now() / 3_600_000) % photos.length];
+  return photos[mix(Math.floor(Date.now() / 3_600_000)) % photos.length];
 }
 
 /**
