@@ -89,7 +89,7 @@ A request, end to end: Safari asks for `/spinefind/watches`. Azure's sign-in lay
 | Spreadsheet import | **ExcelJS** + `tsx` | One-off/rebuild import from the original `.xlsx` files. |
 | Hosting | **Azure Container Apps** (consumption plan) | Scales 0–1 replicas; awake 7am–midnight UK time, wakes on demand otherwise. |
 | Sign-in | **Container Apps authentication** with **Microsoft Entra ID** | App registration "SpineFind", assignment required, only Tim assigned. |
-| Images | **GitHub Actions** → **GitHub Container Registry** | Azure pulls with a read-only token stored as an app secret. |
+| Images | **GitHub Actions** → **GitHub Container Registry** | The package is public, so Azure pulls anonymously (no registry credential since 2026-12-29, when the old read token expired and the app couldn't start). |
 | Domain | **tim-shields.com** at GoDaddy | Apex A record to the Container Apps environment; free managed certificate. |
 
 ## Code map
@@ -213,7 +213,7 @@ Settings (never committed; `.env*` is git-ignored, see `.env.example`):
 | `DATABASE_URL` | the app | `.env.local` = **dev** branch; Azure secret `database-url` = **production** |
 | `NEON_PROD_DATABASE_URL` | reference / maintenance scripts only | `.env.local` |
 | `TMDB_READ_TOKEN` | film lookups | `.env.local`; Azure secret `tmdb-read-token` |
-| `GHCR_READ_TOKEN` | Azure pulling images (classic token, `read:packages`) | `.env.local`; Azure registry credential |
+| `GHCR_READ_TOKEN` | No longer used (expired December 2026; images are pulled anonymously) | `.env.local` only; can be deleted |
 | `AUTH_ALLOWED_USERS` | `src/proxy.ts` | Azure env var (unset locally = everyone allowed) |
 | `FOUNDRY_RESOURCE`, `FOUNDRY_API_KEY` | the assistant (Claude on Foundry account `spinefind-ai`, Sweden Central) | `.env.local`; Azure env var / secret `foundry-api-key` |
 | `ASSISTANT_DATABASE_URL` | the assistant's read-only login `spinefind_assistant` (SELECT only, 8 s timeout) | `.env.local` = dev; Azure secret `assistant-database-url` = production (`ASSISTANT_PROD_DATABASE_URL` in `.env.local`) |
