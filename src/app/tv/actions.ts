@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { viewingFormats } from "@/db/schema";
-import { changeTvWatchFormat, deleteTvWatch, ensureSeason, logEpisodes } from "@/db/tv";
+import { changeTvWatchFormat, deleteTvWatch, ensureSeason, logEpisode, logEpisodes } from "@/db/tv";
 import { parseWatchDate, text, UUID } from "@/lib/form-values";
 
 async function formatFrom(form: FormData) {
@@ -69,4 +69,22 @@ export async function removeTvWatch(id: string, form: FormData) {
   revalidatePath("/watches/tv");
   revalidatePath("/tv", "layout");
   redirect(safe);
+}
+
+/** Continue watching (Log page): that episode, today, in the format you last watched the show in. */
+export async function logNextFromLog(tmdbTvId: number, seasonNumber: number, episodeNumber: number, formatId: number) {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+  const id = await logEpisode({ tmdbTvId, seasonNumber, episodeNumber, watchedOn: today, formatId });
+  revalidatePath("/watches/new");
+  revalidatePath("/watches/tv");
+  revalidatePath(`/tv/${tmdbTvId}`);
+  redirect(`/watches/new?${new URLSearchParams({ tv: id })}`);
+}
+
+/** Undo from the Log page's "Logged …" line. */
+export async function undoTvFromLog(id: string) {
+  if (UUID.test(id)) await deleteTvWatch(id);
+  revalidatePath("/watches/new");
+  revalidatePath("/watches/tv");
+  redirect("/watches/new?undone=tv");
 }

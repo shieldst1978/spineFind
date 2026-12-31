@@ -1,13 +1,17 @@
 "use client";
 
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { suggestFilms, type FilmSuggestion } from "@/app/watches/actions";
+import { suggestFilms, suggestTvShows, type FilmSuggestion, type ShowSuggestion } from "@/app/watches/actions";
+
+const fold = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]/g, "");
 
 /**
  * A film title box that suggests matches as you type: your own log and shelf
  * first, then TMDB (with posters). Picking one hands the whole suggestion to
- * `onPick`, so the parent can fill in the year and remember the TMDB id.
+ * `onPick`, so the parent can fill in the year and remember the TMDB id. With `withTv` (the Log page), TV shows
+ * are suggested too, and picking one opens the show to log an episode.
  */
 export function FilmTitleInput({
   name,
@@ -18,6 +22,7 @@ export function FilmTitleInput({
   ariaLabel,
   className,
   required,
+  withTv,
 }: {
   name: string;
   value: string;
@@ -27,8 +32,11 @@ export function FilmTitleInput({
   ariaLabel?: string;
   className?: string;
   required?: boolean;
+  withTv?: boolean;
 }) {
+  const router = useRouter();
   const [suggestions, setSuggestions] = useState<FilmSuggestion[]>([]);
+  const [shows, setShows] = useState<ShowSuggestion[]>([]);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
   const latest = useRef(0);
@@ -40,15 +48,26 @@ export function FilmTitleInput({
     const id = ++latest.current;
     const t = setTimeout(async () => {
       try {
-        const s = value.trim() ? await suggestFilms(value) : [];
-        if (id === latest.current) { setSuggestions(s); setFailed(false); }
+        const [s, tv] = value.trim()
+          ? await Promise.all([suggestFilms(value), withTv ? suggestTvShows(value) : Promise.resolve([])])
+          : [[], []];
+        if (id === latest.current) { setSuggestions(s); setShows(tv); setFailed(false); }
       } catch {
         // Usually a page left open across an update; say so rather than showing nothing.
-        if (id === latest.current) { setSuggestions([]); setFailed(true); }
+        if (id === latest.current) { setSuggestions([]); setShows([]); setFailed(true); }
       }
     }, 200);
     return () => clearTimeout(t);
-  }, [value, open]);
+  }, [value, open, withTv]);
+
+  // Shows whose name starts with what's typed come first ("Slow Horses"); others after the films.
+  const typed = fold(value);
+  const topShows = shows.filter((s) => typed && fold(s.name).startsWith(typed));
+  const laterShows = shows.filter((s) => !topShows.includes(s));
+  const openShow = (s: ShowSuggestion) => {
+    setOpen(false);
+    router.push(`/tv/${s.tmdbTvId}`);
+  };
 
   const pick = (s: FilmSuggestion) => {
     picked.current = s.title;
@@ -82,9 +101,10 @@ export function FilmTitleInput({
           <button type="button" onClick={() => window.location.reload()} className="underline">Reload</button>
         </p>
       )}
-      {open && suggestions.length > 0 && (
+      {open && (suggestions.length > 0 || shows.length > 0) && (
         <ul role="listbox"
           className="absolute inset-x-0 top-full z-20 mt-1 max-h-80 overflow-y-auto rounded-lg border border-stone-200 bg-white shadow-lg dark:border-stone-700 dark:bg-stone-900">
+          {topShows.map((s) => <ShowOption key={`tv|${s.tmdbTvId}`} s={s} onOpen={openShow} />)}
           {suggestions.map((s) => (
             <li key={`${s.source}|${s.title}|${s.year}|${s.tmdbId}`} role="option" aria-selected={false}>
               {/* onMouseDown so the pick lands before the input's blur closes the list. */}
@@ -107,8 +127,27 @@ export function FilmTitleInput({
               </button>
             </li>
           ))}
+          {laterShows.map((s) => <ShowOption key={`tv|${s.tmdbTvId}`} s={s} onOpen={openShow} />)}
         </ul>
       )}
     </div>
+  );
+}
+
+function ShowOption({ s, onOpen }: { s: ShowSuggestion; onOpen: (s: ShowSuggestion) => void }) {
+  return (
+    <li role="option" aria-selected={false}>
+      <button type="button" onMouseDown={(e) => { e.preventDefault(); onOpen(s); }} onClick={() => onOpen(s)}
+        className="flex min-h-11 w-full items-center gap-3 px-3 py-1.5 text-left text-base hover:bg-stone-100 sm:text-sm dark:hover:bg-stone-800">
+        {s.posterPath ? (
+          <Image src={`https://image.tmdb.org/t/p/w92${s.posterPath}`} alt="" width={28} height={42} className="h-[42px] w-7 shrink-0 rounded-sm object-cover" />
+        ) : <span className="h-[42px] w-7 shrink-0 rounded-sm bg-stone-200 dark:bg-stone-700" />}
+        <span className="min-w-0 flex-1 truncate">
+          {s.name}{s.year && <span className="text-stone-500"> ({s.year})</span>}
+          {s.watched > 0 && <span className="block truncate text-xs text-stone-500">{s.watched} episodes logged</span>}
+        </span>
+        <span className="rounded bg-violet-100 px-1.5 text-xs text-violet-900 dark:bg-violet-900/40 dark:text-violet-200">TV ›</span>
+      </button>
+    </li>
   );
 }

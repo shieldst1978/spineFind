@@ -2,7 +2,7 @@ import "server-only";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from ".";
 import { tvEpisodes, tvSeasons, tvShows, tvWatches } from "./schema";
-import { getTvSeason, getTvShow, tmdbEnabled } from "@/lib/tmdb";
+import { getTvSeason, getTvShow, searchTv, tmdbEnabled } from "@/lib/tmdb";
 
 const SHOW_MAX_AGE_DAYS = 7;
 /** Episode lists for seasons still airing change (new episodes, titles); finished ones rarely do. */
@@ -151,7 +151,7 @@ export async function logEpisodes(o: { tmdbTvId: number; seasonNumber: number; e
   return o.episodes.length;
 }
 
-/** Shows you're watching: most recently watched first, with progress and what's next. */
+/** Shows you're watching: most recently watched first (by watch date: an import adds old watches today), with progress. */
 export async function recentShows(limit = 12) {
   const r = await db.execute<{
     tmdb_tv_id: number; name: string; poster_path: string | null; last_watched: string; episodes_watched: number; total: number | null; status: string | null;
@@ -160,8 +160,90 @@ export async function recentShows(limit = 12) {
       count(distinct (w.season_number, w.episode_number)) filter (where w.season_number > 0)::int as episodes_watched,
       s.number_of_episodes as total, s.status
     from tv_watches w join tv_shows s on s.tmdb_tv_id = w.tmdb_tv_id
-    group by s.tmdb_tv_id order by max(w.created_at) desc limit ${limit}`);
+    group by s.tmdb_tv_id order by max(w.watched_on) desc, max(w.created_at) desc limit ${limit}`);
   return r.rows;
+}
+
+export type ContinueShow = {
+  tmdbTvId: number; name: string; posterPath: string | null; lastWatched: string;
+  /** The format you last watched it in, for a one-tap "watched the next one". */
+  formatId: number; format: string;
+  /** The episode after your latest one (a season's end runs on to the next season); null when caught up or unknown. */
+  next: { season: number; episode: number; name: string | null } | null;
+};
+
+/**
+ * The front page's "Continue watching": shows watched in the last 90 days, latest first, with the next episode
+ * that has aired. Only seasons SpineFind has fetched are known; a show whose next season isn't fetched yet gives
+ * next = null (its page fetches it).
+ */
+export async function continueWatching(limit = 6): Promise<ContinueShow[]> {
+  const r = await db.execute<{
+    tmdb_tv_id: number; name: string; poster_path: string | null; watched_on: string; format_id: number; format: string;
+    next_s: number | null; next_e: number | null; next_name: string | null;
+  }>(sql`
+    with last as (
+      select distinct on (w.tmdb_tv_id) w.tmdb_tv_id, w.season_number, w.episode_number, w.format_id, w.watched_on
+      from tv_watches w
+      order by w.tmdb_tv_id, w.watched_on desc, w.created_at desc, w.season_number desc, w.episode_number desc
+    ), recent as (
+      select * from last where watched_on >= current_date - 90 order by watched_on desc limit ${limit}
+    )
+    select r.tmdb_tv_id, s.name, s.poster_path, r.watched_on::text, r.format_id, f.name as format,
+      n.season_number as next_s, n.episode_number as next_e, n.name as next_name
+    from recent r
+    join tv_shows s on s.tmdb_tv_id = r.tmdb_tv_id
+    join viewing_formats f on f.id = r.format_id
+    left join lateral (
+      select e.season_number, e.episode_number, e.name from tv_episodes e
+      where e.tmdb_tv_id = r.tmdb_tv_id and e.season_number > 0
+        and (e.season_number, e.episode_number) > (r.season_number, r.episode_number)
+        and e.air_date <= current_date
+      order by e.season_number, e.episode_number limit 1
+    ) n on true
+    order by r.watched_on desc, s.name`);
+  return r.rows.map((x) => ({
+    tmdbTvId: x.tmdb_tv_id, name: x.name, posterPath: x.poster_path, lastWatched: x.watched_on, formatId: x.format_id, format: x.format,
+    next: x.next_s != null && x.next_e != null ? { season: x.next_s, episode: x.next_e, name: x.next_name } : null,
+  }));
+}
+
+/** Logs one episode and returns the watch's id (for Undo). */
+export async function logEpisode(o: { tmdbTvId: number; seasonNumber: number; episodeNumber: number; watchedOn: string; formatId: number }): Promise<string> {
+  const [w] = await db.insert(tvWatches).values({ ...o, fromMemory: false }).returning({ id: tvWatches.id });
+  return w.id;
+}
+
+/** One TV watch, for the "Logged … · Undo" line. */
+export async function tvWatchSummary(id: string) {
+  const r = await db.execute<{ show: string; season_number: number; episode_number: number; format: string }>(sql`
+    select s.name as show, w.season_number, w.episode_number, f.name as format
+    from tv_watches w join tv_shows s on s.tmdb_tv_id = w.tmdb_tv_id join viewing_formats f on f.id = w.format_id
+    where w.id = ${id}`);
+  return r.rows[0] ?? null;
+}
+
+export type ShowSuggestion = { tmdbTvId: number; name: string; year: number | null; posterPath: string | null; watched: number };
+
+/** TV shows for the Log search: yours (by episodes watched) first, then TMDB's. */
+export async function suggestShows(query: string): Promise<ShowSuggestion[]> {
+  const q = query.trim();
+  if (q.length < 2) return [];
+  const [mine, tmdb] = await Promise.all([
+    db.execute<{ tmdb_tv_id: number; name: string; first_air_date: string | null; poster_path: string | null; watched: number }>(sql`
+      select s.tmdb_tv_id, s.name, s.first_air_date::text, s.poster_path,
+        (select count(*) from tv_watches w where w.tmdb_tv_id = s.tmdb_tv_id)::int as watched
+      from tv_shows s where s.name ilike ${`%${q}%`} order by watched desc, lower(s.name) limit 3`).then((r) => r.rows),
+    tmdbEnabled() ? searchTv(q).catch(() => []) : Promise.resolve([]),
+  ]);
+  const out: ShowSuggestion[] = mine.map((m) => ({
+    tmdbTvId: m.tmdb_tv_id, name: m.name, year: m.first_air_date ? Number(m.first_air_date.slice(0, 4)) : null, posterPath: m.poster_path, watched: m.watched,
+  }));
+  for (const t of tmdb) {
+    if (out.length >= 3) break;
+    if (!out.some((o) => o.tmdbTvId === t.tmdbTvId) && t.voteCount > 0) out.push({ tmdbTvId: t.tmdbTvId, name: t.name, year: t.year, posterPath: t.posterPath, watched: 0 });
+  }
+  return out;
 }
 
 /** Shows seen (e.g. from IMDb) without any dated watches yet: most episodes first. */

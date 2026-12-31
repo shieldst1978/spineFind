@@ -1,21 +1,31 @@
 import type { Metadata } from "next";
+import Image from "next/image";
+import Link from "next/link";
 import { connection } from "next/server";
 import { LogWatchForm } from "@/components/log-watch-form";
 import { WatchTabs } from "@/components/watch-tabs";
 import { listViewingFormats } from "@/db/queries";
+import { continueWatching, tvWatchSummary, type ContinueShow } from "@/db/tv";
+import { UUID } from "@/lib/form-values";
+import { logNextFromLog, undoTvFromLog } from "@/app/tv/actions";
 
-export const metadata: Metadata = { title: "Log a watch · SpineFind" };
+export const metadata: Metadata = { title: "Log · SpineFind" };
 
 const fold = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-export default async function NewWatchPage({ searchParams }: PageProps<"/watches/new">) {
+/**
+ * The front page: log what you've just watched. Shows you're watching come first with a one-tap
+ * "watched the next episode"; below, the film form, whose title box also finds TV shows.
+ */
+export default async function LogPage({ searchParams }: PageProps<"/watches/new">) {
   // Render per request: the format list lives in the database, which must not
   // be read at build time.
   await connection();
-  const formats = await listViewingFormats();
-  // From Pick: ?title=&year=&tmdb=&service= pre-fills the film and, if it matches one of your formats, where.
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+  const tvLogged = UUID.test(one(sp.tv)) ? one(sp.tv) : "";
+  const [formats, shows, logged] = await Promise.all([listViewingFormats(), continueWatching(), tvLogged ? tvWatchSummary(tvLogged) : null]);
+  // From Pick: ?title=&year=&tmdb=&service= pre-fills the film and, if it matches one of your formats, where.
   const tmdb = Number(one(sp.tmdb));
   const service = fold(one(sp.service));
   const initial = one(sp.title) && Number.isInteger(tmdb) && tmdb > 0
@@ -28,12 +38,64 @@ export default async function NewWatchPage({ searchParams }: PageProps<"/watches
     : undefined;
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
   return (
-    <main className="mx-auto w-full max-w-xl flex-1 px-4 py-6">
-      <div className="mb-4"><WatchTabs active="film-log" /></div>
-      <header className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight">Log a film</h1>
+    <main className="mx-auto w-full max-w-xl flex-1 space-y-6 px-4 py-6">
+      <div><WatchTabs active="film-log" /></div>
+      <header>
+        <h1 className="text-2xl font-semibold tracking-tight">Log</h1>
       </header>
-      <LogWatchForm formats={formats} today={today} initial={initial} />
+
+      {logged && (
+        <div role="status" className="flex items-center justify-between gap-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
+          <span>Logged {logged.show} S{logged.season_number} E{logged.episode_number} on {logged.format}.</span>
+          <form action={undoTvFromLog.bind(null, tvLogged)}>
+            <button type="submit" className="shrink-0 underline">Undo</button>
+          </form>
+        </div>
+      )}
+      {one(sp.undone) === "tv" && <p role="status" className="rounded-lg bg-stone-100 px-3 py-2 text-sm dark:bg-stone-800">Removed that episode.</p>}
+
+      {shows.length > 0 && (
+        <section className="space-y-2" aria-labelledby="continue">
+          <div className="flex items-baseline justify-between">
+            <h2 id="continue" className="font-medium">Continue watching</h2>
+            <Link href="/tv" className="text-sm text-stone-600 underline dark:text-stone-400">All TV</Link>
+          </div>
+          <ul className="divide-y divide-stone-200 rounded-lg border border-stone-200 bg-white dark:divide-stone-800 dark:border-stone-800 dark:bg-stone-900">
+            {shows.map((s) => <ContinueRow key={s.tmdbTvId} s={s} />)}
+          </ul>
+        </section>
+      )}
+
+      <section className="space-y-3" aria-labelledby="film">
+        <h2 id="film" className="sr-only">Log a film</h2>
+        <LogWatchForm formats={formats} today={today} initial={initial} withTv />
+      </section>
     </main>
+  );
+}
+
+function ContinueRow({ s }: { s: ContinueShow }) {
+  return (
+    <li className="flex items-center gap-3 px-3 py-2">
+      <Link href={`/tv/${s.tmdbTvId}`} className="flex min-w-0 flex-1 items-center gap-3">
+        {s.posterPath ? (
+          <Image src={`https://image.tmdb.org/t/p/w92${s.posterPath}`} alt="" width={32} height={48} className="h-12 w-8 shrink-0 rounded-sm object-cover" />
+        ) : <span className="h-12 w-8 shrink-0 rounded-sm bg-stone-200 dark:bg-stone-700" />}
+        <span className="min-w-0">
+          <span className="block break-words text-sm font-medium">{s.name}</span>
+          <span className="block truncate text-xs text-stone-500">
+            {s.next ? <>Next: S{s.next.season} E{s.next.episode}{s.next.name && ` · ${s.next.name}`}</> : "Up to date · open the show"}
+          </span>
+        </span>
+      </Link>
+      {s.next && (
+        <form action={logNextFromLog.bind(null, s.tmdbTvId, s.next.season, s.next.episode, s.formatId)}>
+          <button type="submit" aria-label={`Watched ${s.name} S${s.next.season} E${s.next.episode} today on ${s.format}`}
+            className="shrink-0 rounded-lg bg-stone-900 px-3 py-2 text-sm font-medium leading-tight text-white dark:bg-stone-100 dark:text-stone-900">
+            Watched<span className="block text-[10px] font-normal opacity-75">{s.format}</span>
+          </button>
+        </form>
+      )}
+    </li>
   );
 }

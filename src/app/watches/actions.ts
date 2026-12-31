@@ -9,13 +9,19 @@ import { enrichFilms, linkTmdbId } from "@/db/film-link";
 import { removeFromWatchlist } from "@/db/watchlist";
 import { findFilmSuggestions, type FilmSuggestion } from "@/db/suggestions";
 import { matchKey } from "@/lib/match-key";
+import { suggestShows, type ShowSuggestion } from "@/db/tv";
 
 export type LogWatchState = { error?: string };
-export type { FilmSuggestion };
+export type { FilmSuggestion, ShowSuggestion };
 
 type Kind = (typeof formatKind.enumValues)[number];
 const text = (v: FormDataEntryValue | null) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");
 const fold = (s: string) => s.toLowerCase().replace(/\s+/g, "");
+
+/** TV shows while typing on the Log page: yours first, then TMDB. */
+export async function suggestTvShows(query: string): Promise<ShowSuggestion[]> {
+  return suggestShows(query);
+}
 
 /** Film suggestions while typing: your log and shelf first, then TMDB. */
 export async function suggestFilms(query: string): Promise<FilmSuggestion[]> {

@@ -2,8 +2,8 @@ import Link from "next/link";
 import { Backdrop } from "./backdrop";
 
 const TABS = [
-  { key: "film-log", href: "/watches/new", label: "Log a film" },
-  { key: "tv-log", href: "/tv", label: "Log TV" },
+  { key: "film-log", href: "/watches/new", label: "Log" },
+  { key: "tv-log", href: "/tv", label: "TV shows" },
   { key: "films", href: "/watches", label: "Film log" },
   { key: "tv", href: "/watches/tv", label: "TV log" },
   { key: "watchlist", href: "/watchlist", label: "Watchlist" },

@@ -23,7 +23,7 @@ type Format = { id: number; name: string; kind: string; uses: number; lastUsed?:
 /** Pre-filled from Pick: the film and, when it's on one of your services, that format. */
 export type LogWatchInitial = { title: string; year: number | null; tmdbId: number; formatId?: number };
 
-export function LogWatchForm({ formats, today, initial }: { formats: Format[]; today: string; initial?: LogWatchInitial }) {
+export function LogWatchForm({ formats, today, initial, withTv }: { formats: Format[]; today: string; initial?: LogWatchInitial; withTv?: boolean }) {
   const [state, action, pending] = useActionState<LogWatchState, FormData>(addWatch, {});
   const [title, setTitle] = useState(initial?.title ?? "");
   const [year, setYear] = useState(initial?.year ? String(initial.year) : "");
@@ -52,9 +52,9 @@ export function LogWatchForm({ formats, today, initial }: { formats: Format[]; t
   return (
     <form action={action} className="space-y-5">
       <div className="space-y-1">
-        <span className="text-sm font-medium">Film</span>
+        <span className="text-sm font-medium">{withTv ? "What did you watch?" : "Film"}</span>
         <div className="flex">
-          <FilmTitleInput name="title" required value={title} className={field} placeholder="Start typing a title" ariaLabel="Film title"
+          <FilmTitleInput name="title" required withTv={withTv} value={title} className={field} placeholder={withTv ? "A film or TV show" : "Start typing a title"} ariaLabel={withTv ? "Film or TV show title" : "Film title"}
             onChange={(t) => { setTitle(t); setPicked(null); }} onPick={pick} />
         </div>
         <input type="hidden" name="tmdb_id" value={picked?.tmdbId ?? ""} />
