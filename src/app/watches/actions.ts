@@ -6,7 +6,8 @@ import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { formatKind, viewingFormats, watches } from "@/db/schema";
 import { enrichFilms, linkTmdbId } from "@/db/film-link";
-import { removeFromWatchlist } from "@/db/watchlist";
+import { putBackOnWatchlist, removeFromWatchlist } from "@/db/watchlist";
+import { UUID } from "@/lib/form-values";
 import { findFilmSuggestions, type FilmSuggestion } from "@/db/suggestions";
 import { matchKey } from "@/lib/match-key";
 import { suggestShows, type ShowSuggestion } from "@/db/tv";
@@ -71,7 +72,7 @@ export async function addWatch(_prev: LogWatchState, form: FormData): Promise<Lo
   const tmdbText = text(form.get("tmdb_id"));
   const tmdbId = await linkTmdbId(title, year, /^\d+$/.test(tmdbText) ? Number(tmdbText) : null);
 
-  await db.insert(watches).values({
+  const [{ id }] = await db.insert(watches).values({
     title,
     releaseYear: year,
     watchedOn,
@@ -79,12 +80,36 @@ export async function addWatch(_prev: LogWatchState, form: FormData): Promise<Lo
     formatFromMemory: false,
     matchKey: matchKey(title, year),
     tmdbId,
-  });
+  }).returning({ id: watches.id });
   // Cast, crew and genres for stats; watched, so off the watchlist.
   await enrichFilms([tmdbId]);
-  await removeFromWatchlist([tmdbId ? `tmdb:${tmdbId}` : matchKey(title, year)]);
+  const offList = await removeFromWatchlist([tmdbId ? `tmdb:${tmdbId}` : matchKey(title, year)]);
 
   revalidatePath("/shelf");
   revalidatePath("/watches");
-  redirect(`/watches?${new URLSearchParams({ logged: title })}`);
+  revalidatePath("/watchlist");
+  // Back to Log with "Logged … · Undo". wl carries how it was on the watchlist, so Undo can put it back as it was.
+  const was = tmdbId ? offList[0] : undefined;
+  const wl = was ? [was.source, was.addedOn ?? "", was.imdbId ?? ""].join("~") : "";
+  redirect(`/watches/new?${new URLSearchParams({ film: id, ...(wl ? { wl } : {}) })}`);
+}
+
+/** Undo from the Log page's "Logged …" line: deletes that watch and, if logging took it off the watchlist, puts it back. */
+export async function undoFilmFromLog(id: string, wl: string) {
+  if (UUID.test(id)) {
+    const [gone] = await db.delete(watches).where(eq(watches.id, id))
+      .returning({ tmdbId: watches.tmdbId, title: watches.title, year: watches.releaseYear });
+    const [source, addedOn, imdbId] = wl.split("~");
+    if (gone?.tmdbId && /^[a-z]{1,20}$/.test(source ?? "")) {
+      await putBackOnWatchlist({ tmdbId: gone.tmdbId, title: gone.title, year: gone.year }, {
+        source,
+        addedOn: /^\d{4}-\d{2}-\d{2}$/.test(addedOn ?? "") ? addedOn : null,
+        imdbId: /^tt\d+$/.test(imdbId ?? "") ? imdbId : null,
+      });
+    }
+  }
+  revalidatePath("/shelf");
+  revalidatePath("/watches");
+  revalidatePath("/watchlist");
+  redirect("/watches/new?undone=film");
 }

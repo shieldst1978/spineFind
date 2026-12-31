@@ -4,10 +4,11 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { LogWatchForm } from "@/components/log-watch-form";
 import { WatchTabs } from "@/components/watch-tabs";
-import { listViewingFormats } from "@/db/queries";
+import { getWatch, listViewingFormats } from "@/db/queries";
 import { continueWatching, tvWatchSummary, type ContinueShow } from "@/db/tv";
 import { UUID } from "@/lib/form-values";
 import { logNextFromLog, undoTvFromLog } from "@/app/tv/actions";
+import { undoFilmFromLog } from "@/app/watches/actions";
 
 export const metadata: Metadata = { title: "Log · SpineFind" };
 
@@ -24,7 +25,11 @@ export default async function LogPage({ searchParams }: PageProps<"/watches/new"
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
   const tvLogged = UUID.test(one(sp.tv)) ? one(sp.tv) : "";
-  const [formats, shows, logged] = await Promise.all([listViewingFormats(), continueWatching(), tvLogged ? tvWatchSummary(tvLogged) : null]);
+  const filmLogged = UUID.test(one(sp.film)) ? one(sp.film) : "";
+  const [formats, shows, logged, film] = await Promise.all([
+    listViewingFormats(), continueWatching(),
+    tvLogged ? tvWatchSummary(tvLogged) : null, filmLogged ? getWatch(filmLogged) : null,
+  ]);
   // From Pick: ?title=&year=&tmdb=&service= pre-fills the film and, if it matches one of your formats, where.
   const tmdb = Number(one(sp.tmdb));
   const service = fold(one(sp.service));
@@ -52,7 +57,15 @@ export default async function LogPage({ searchParams }: PageProps<"/watches/new"
           </form>
         </div>
       )}
-      {one(sp.undone) === "tv" && <p role="status" className="rounded-lg bg-stone-100 px-3 py-2 text-sm dark:bg-stone-800">Removed that episode.</p>}
+      {film && (
+        <div role="status" className="flex items-center justify-between gap-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
+          <span>Logged <Link href={`/watches/${film.id}`} className="font-medium underline-offset-2 hover:underline">{film.title}</Link> on {film.format}.{one(sp.wl) && " Taken off your watchlist."}</span>
+          <form action={undoFilmFromLog.bind(null, film.id, one(sp.wl).slice(0, 60))}>
+            <button type="submit" className="shrink-0 underline">Undo</button>
+          </form>
+        </div>
+      )}
+      {one(sp.undone) && <p role="status" className="rounded-lg bg-stone-100 px-3 py-2 text-sm dark:bg-stone-800">{one(sp.undone) === "tv" ? "Removed that episode." : "Removed that watch."}</p>}
 
       {shows.length > 0 && (
         <section className="space-y-2" aria-labelledby="continue">

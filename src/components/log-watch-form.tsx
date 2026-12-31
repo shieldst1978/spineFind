@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useActionState, useState } from "react";
 import { addWatch, type FilmSuggestion, type LogWatchState } from "@/app/watches/actions";
 import { FilmTitleInput } from "@/components/film-title-input";
@@ -18,6 +17,8 @@ const KINDS = [
   ["other", "Other"],
 ] as const;
 
+const CHIPS = 5;
+
 type Format = { id: number; name: string; kind: string; uses: number; lastUsed?: string | null };
 
 /** Pre-filled from Pick: the film and, when it's on one of your services, that format. */
@@ -32,6 +33,11 @@ export function LogWatchForm({ formats, today, initial, withTv }: { formats: For
     ? { title: initial.title, year: initial.year, owned: false, ownedFormat: null, watches: 0, alsoKnownAs: null, tmdbId: initial.tmdbId, posterPath: null, source: "tmdb" }
     : null);
   const [autoFormat, setAutoFormat] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(() => !formats.some((f) => f.lastUsed));
+  // One-tap buttons: your five most recent formats, plus whichever is chosen if it isn't one of them.
+  const recent = formats.filter((f) => f.lastUsed).slice(0, CHIPS);
+  const chosen = formats.find((f) => String(f.id) === formatId);
+  const chips = chosen && !recent.includes(chosen) ? [...recent, chosen] : recent;
 
   const pick = (s: FilmSuggestion) => {
     setTitle(s.title);
@@ -80,13 +86,34 @@ export function LogWatchForm({ formats, today, initial, withTv }: { formats: For
         </label>
       </div>
 
-      <label className="block space-y-1">
-        <span className="text-sm font-medium">Where</span>
-        <select name="format_id" value={formatId} onChange={(e) => { setFormatId(e.target.value); setAutoFormat(null); }} className={field}>
-          <FormatOptions formats={formats} />
-          <option value="new">New format…</option>
-        </select>
-      </label>
+      <fieldset className="space-y-1.5">
+        <legend className="text-sm font-medium">Where</legend>
+        {showAll ? (
+          <select name="format_id" value={formatId} onChange={(e) => { setFormatId(e.target.value); setAutoFormat(null); }} className={field} aria-label="Where">
+            <FormatOptions formats={formats} />
+            <option value="new">New format…</option>
+          </select>
+        ) : (
+          <>
+            <input type="hidden" name="format_id" value={formatId} />
+            <div className="flex flex-wrap gap-2">
+              {chips.map((f) => {
+                const on = String(f.id) === formatId;
+                return (
+                  <button key={f.id} type="button" aria-pressed={on} onClick={() => { setFormatId(String(f.id)); setAutoFormat(null); }}
+                    className={`rounded-full border px-3 py-1.5 text-sm ${on ? "border-stone-900 bg-stone-900 text-white dark:border-stone-100 dark:bg-stone-100 dark:text-stone-900" : "border-stone-300 bg-white text-stone-700 dark:border-stone-700 dark:bg-stone-900 dark:text-stone-300"}`}>
+                    {f.name}
+                  </button>
+                );
+              })}
+              <button type="button" onClick={() => setShowAll(true)}
+                className="rounded-full border border-dashed border-stone-300 px-3 py-1.5 text-sm text-stone-600 dark:border-stone-700 dark:text-stone-400">
+                Other…
+              </button>
+            </div>
+          </>
+        )}
+      </fieldset>
 
       {formatId === "new" && (
         <div className="grid gap-2 rounded-lg border border-stone-200 p-3 sm:grid-cols-2 dark:border-stone-800">
@@ -112,7 +139,6 @@ export function LogWatchForm({ formats, today, initial, withTv }: { formats: For
           className="flex-1 rounded-lg bg-stone-900 px-4 py-2.5 font-medium text-white disabled:opacity-60 dark:bg-stone-100 dark:text-stone-900">
           {pending ? "Logging…" : "Log watch"}
         </button>
-        <Link href="/watches" className="rounded-lg px-4 py-2.5 text-stone-600 hover:bg-stone-100 dark:text-stone-400 dark:hover:bg-stone-900">Cancel</Link>
       </div>
     </form>
   );

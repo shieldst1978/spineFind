@@ -69,9 +69,22 @@ export async function syncWatchlist(csv: string): Promise<SyncResult> {
 }
 
 /** Takes films off the watchlist once they're watched or marked seen. Keys are film_keys ('tmdb:<id>' or title|year). */
-export async function removeFromWatchlist(filmKeys: (string | null | undefined)[]) {
+export async function removeFromWatchlist(filmKeys: (string | null | undefined)[]): Promise<RemovedEntry[]> {
   const keys = [...new Set(filmKeys.filter((k): k is string => !!k))];
-  if (keys.length) await db.execute(sql`delete from watchlist where film_key in ${keys}`);
+  if (!keys.length) return [];
+  return (await db.execute<RemovedEntry>(sql`
+    delete from watchlist where film_key in ${keys} returning source, added_on::text as "addedOn", imdb_id as "imdbId"`)).rows;
+}
+
+/** What Undo needs to put a film back as it was. */
+export type RemovedEntry = { source: string; addedOn: string | null; imdbId: string | null };
+
+/** Undo of a log that took a film off the list: back with its original source, date added and IMDb ID. */
+export async function putBackOnWatchlist(m: { tmdbId: number; title: string; year: number | null }, was: RemovedEntry) {
+  await db.execute(sql`
+    insert into watchlist (film_key, tmdb_id, imdb_id, title, release_year, added_on, source)
+    values (${`tmdb:${m.tmdbId}`}, ${m.tmdbId}, ${was.imdbId}, ${m.title}, ${m.year}, ${was.addedOn}, ${was.source})
+    on conflict (film_key) do nothing`);
 }
 
 /** Adds a film in the app (source 'app'), forgetting any earlier removal. No-op if it's already listed. */
