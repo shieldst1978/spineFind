@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { personLookup, watchStats, type Basis, type Kind, type PersonLookup, type WatchStats } from "@/db/stats";
+import { tvStats, type TvStats } from "@/db/tv-stats";
 import { withBase } from "@/lib/base-path";
 
 export const metadata: Metadata = { title: "Stats · SpineFind" };
@@ -19,13 +20,16 @@ const pct = (n: number, d: number) => (d ? Math.round((100 * n) / d) : 0);
 export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
-  const basis: Basis = one(sp.count) === "seen" ? "seen" : "log";
+  // Films (the default) or TV episodes.
+  const tv = one(sp.what) === "tv";
+  const basis: Basis = !tv && one(sp.count) === "seen" ? "seen" : "log";
   const seen = basis === "seen";
   // Films seen outside the log have no dates, so "every film I've seen" is always all time.
   const year = !seen && /^\d{4}$/.test(one(sp.year)) ? Number(one(sp.year)) : undefined;
   // Person lookup: a typed name, or a person picked from the matches / a list (person = TMDB id).
   const who = one(sp.who).slice(0, 80);
   const personId = /^\d{1,9}$/.test(one(sp.person)) ? Number(one(sp.person)) : undefined;
+  if (tv) return <TvView year={year} stats={await tvStats(year)} />;
   const [s, lookup] = await Promise.all([watchStats(year, basis), personLookup(who, personId, year, basis)]);
   // Same view (count + year) with a person looked up, or with none.
   const statsHref = (extra: Record<string, string> = {}) => {
@@ -46,13 +50,7 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
   return (
     <main className="mx-auto w-full min-w-0 max-w-3xl flex-1 space-y-5 px-4 py-6">
       <header className="space-y-3">
-        <div className="flex items-baseline justify-between gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight">Stats{year && <span className="font-normal text-stone-500"> · {year}</span>}</h1>
-          <span className="flex shrink-0 gap-3 text-sm">
-            <Link href="/stats/value" className="text-stone-600 underline dark:text-stone-400">Value</Link>
-            <Link href="/watches" className="text-stone-600 underline dark:text-stone-400">Watch log →</Link>
-          </span>
-        </div>
+        <StatsHeading year={year} tv={false} />
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-stone-600 dark:text-stone-400">Count:</span>
           <span className="inline-flex rounded-lg border border-stone-300 p-0.5 dark:border-stone-700" role="group" aria-label="Count">
@@ -113,7 +111,7 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
 
           <Lookup who={who} seen={seen} year={year} lookup={lookup} films={films} clearHref={statsHref()} personHref={personHref} extra={extra} />
 
-          <PerYear rows={s.perYear} selected={year} />
+          <PerYear rows={s.perYear} selected={year} base="/stats" title="Watches per year" />
           <Decades rows={s.decades} year={year} seen={seen} />
 
           <div className="grid gap-5 sm:grid-cols-2">
@@ -153,7 +151,7 @@ function Figure({ value, label }: { value: number | string; label: string }) {
 }
 
 /** Watches per year as horizontal stacked bars, coloured by kind of format. */
-function PerYear({ rows, selected }: { rows: WatchStats["perYear"]; selected?: number }) {
+function PerYear({ rows, selected, base, title }: { rows: WatchStats["perYear"]; selected?: number; base: string; title: string }) {
   const byYear = new Map<number, Map<Kind, number>>();
   for (const r of rows) {
     const k = r.kind === "other" ? "download" : r.kind;
@@ -166,7 +164,7 @@ function PerYear({ rows, selected }: { rows: WatchStats["perYear"]; selected?: n
   return (
     <section className={`${card} space-y-3`}>
       <div>
-        <h2 className="font-medium">Watches per year</h2>
+        <h2 className="font-medium">{title}</h2>
         <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-stone-500">
           {KINDS.map((k) => <li key={k.kind} className="flex items-center gap-1"><span className={`size-2 rounded-full ${k.dot}`} />{k.label}</li>)}
         </ul>
@@ -174,7 +172,7 @@ function PerYear({ rows, selected }: { rows: WatchStats["perYear"]; selected?: n
       <ul className="space-y-1.5">
         {totals.map(({ y, m, n }) => (
           <li key={y}>
-            <Link href={selected === y ? "/stats" : `/stats?year=${y}`} className={`grid grid-cols-[2.75rem_1fr_2.5rem] items-center gap-2 rounded text-sm ${selected && selected !== y ? "opacity-40" : ""}`}>
+            <Link href={selected === y ? base : `${base}${base.includes("?") ? "&" : "?"}year=${y}`} className={`grid grid-cols-[2.75rem_1fr_2.5rem] items-center gap-2 rounded text-sm ${selected && selected !== y ? "opacity-40" : ""}`}>
               <span className="tabular-nums text-stone-600 dark:text-stone-400">{y}</span>
               <span className="flex h-4 overflow-hidden rounded-sm" style={{ width: `${(100 * n) / max}%` }}
                 title={KINDS.map((k) => `${k.label} ${m.get(k.kind) ?? 0}`).join(", ")}>
@@ -348,5 +346,84 @@ function Ranked({ title, note, rows, empty, unit }: { title: string; note: strin
         </ol>
       )}
     </section>
+  );
+}
+
+const seg = (on: boolean) => `rounded-md px-2.5 py-1 ${on ? "bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900" : "text-stone-600 dark:text-stone-400"}`;
+
+/** Title, the Films | TV switch (keeping the year), and the links out. */
+function StatsHeading({ year, tv }: { year?: number; tv: boolean }) {
+  const y = year ? `year=${year}` : "";
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-3">
+        <h1 className="text-2xl font-semibold tracking-tight">Stats{year && <span className="font-normal text-stone-500"> · {year}</span>}</h1>
+        <span className="inline-flex rounded-lg border border-stone-300 p-0.5 text-sm dark:border-stone-700" role="group" aria-label="Films or TV">
+          <Link href={y ? `/stats?${y}` : "/stats"} aria-current={!tv ? "page" : undefined} className={seg(!tv)}>Films</Link>
+          <Link href={`/stats?what=tv${y ? `&${y}` : ""}`} aria-current={tv ? "page" : undefined} className={seg(tv)}>TV</Link>
+        </span>
+      </div>
+      <span className="flex shrink-0 gap-3 text-sm">
+        <Link href="/stats/value" className="text-stone-600 underline dark:text-stone-400">Value</Link>
+        <Link href={tv ? "/watches/tv" : "/watches"} className="text-stone-600 underline dark:text-stone-400">{tv ? "TV log" : "Watch log"} →</Link>
+      </span>
+    </div>
+  );
+}
+
+const hours = (minutes: number) => Math.round(minutes / 60).toLocaleString("en-GB");
+
+/** Stats for TV episodes: all time or one year. */
+function TvView({ year, stats: s }: { year?: number; stats: TvStats }) {
+  const t = s.totals;
+  const years = [...new Set(s.perYear.map((r) => r.year))].sort((a, b) => b - a);
+  const per = (n: number) => (t.days ? (n / t.days).toFixed(1) : "–");
+  return (
+    <main className="mx-auto w-full min-w-0 max-w-3xl flex-1 space-y-5 px-4 py-6">
+      <header className="space-y-3">
+        <StatsHeading year={year} tv />
+        <nav className="-mx-4 flex gap-1 overflow-x-auto px-4 pb-1" aria-label="Year">
+          <YearChip label="All time" href="/stats?what=tv" active={!year} />
+          {years.map((y) => <YearChip key={y} label={String(y)} href={`/stats?what=tv&year=${y}`} active={year === y} />)}
+        </nav>
+      </header>
+
+      {t.episodes === 0 ? (
+        <p className={card}>No TV logged {year ? `in ${year}` : "yet"}.</p>
+      ) : (
+        <>
+          <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Figure value={t.episodes} label="episodes" />
+            <Figure value={t.shows} label="different shows" />
+            <Figure value={hours(t.minutes)} label="hours watched" />
+            <Figure value={per(t.episodes)} label={`episodes a day, on the ${t.days.toLocaleString("en-GB")} days you watched`} />
+            <Figure value={t.seasonsFinished} label={`seasons finished${year ? ` in ${year}` : ""}`} />
+            <Figure value={t.showsFinished} label="ended shows seen to the end" />
+            <Figure value={`${pct(t.rewatches, t.episodes)}%`} label={`rewatched episodes (${t.rewatches.toLocaleString("en-GB")})`} />
+            {t.binge
+              ? <Figure value={t.binge.n} label={`most in a day: ${fmtDate(t.binge.day)}, ${t.binge.shows}`} />
+              : <Figure value={t.showsSeen} label="shows seen, logged or from IMDb" />}
+          </section>
+
+          <PerYear rows={s.perYear} selected={year} base="/stats?what=tv" title="Episodes per year" />
+
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Ranked title="Shows" note="episodes" rows={s.shows.map((r) => ({ label: r.name, n: r.episodes, extra: `${hours(r.minutes)} h`, href: `/tv/${r.id}` }))} />
+            <Ranked title="Where you watched" note="episodes" rows={s.formats.map((r) => ({ label: r.name, n: r.episodes, extra: `${hours(r.minutes)} h` }))} />
+            <Ranked title="Genres" note="episodes, from TMDB" rows={s.genres.map((r) => ({ label: r.name, n: r.episodes, extra: `${r.shows} ${r.shows === 1 ? "show" : "shows"}` }))} />
+            <Ranked title="Networks" note="who made it, episodes" rows={s.networks.map((r) => ({ label: r.name, n: r.episodes, extra: `${r.shows} ${r.shows === 1 ? "show" : "shows"}` }))} />
+            <Ranked title="Creators" note="shows" unit="shows" rows={s.creators.map((r) => ({ label: r.name, n: r.shows, extra: `${r.episodes} eps` }))} />
+            <Ranked title="First aired" note="decade, episodes" rows={s.decades.map((r) => ({ label: `${r.decade}s`, n: r.episodes, extra: `${r.shows} ${r.shows === 1 ? "show" : "shows"}` }))} />
+            <Ranked title="Biggest binges" note="episodes in a day" rows={s.binges.map((r) => ({ label: `${fmtDate(r.day)} · ${r.shows}`, n: r.n, extra: "" }))} />
+          </div>
+
+          <p className="text-xs text-stone-500">
+            Hours use TMDB episode runtimes, or 45 minutes where TMDB has none. Seasons finished counts seasons where every aired episode is in your log, in the year you watched the last one.
+            {" "}{t.showsSeen.toLocaleString("en-GB")} shows seen in all, counting IMDb history.
+            {t.fromMemory > 0 && ` ${t.fromMemory.toLocaleString("en-GB")} episodes were logged from memory, so they're left out of binges.`}
+          </p>
+        </>
+      )}
+    </main>
   );
 }
