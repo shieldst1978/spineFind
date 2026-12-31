@@ -48,7 +48,10 @@ export default async function StatsPage({ searchParams }: PageProps<"/stats">) {
       <header className="space-y-3">
         <div className="flex items-baseline justify-between gap-3">
           <h1 className="text-2xl font-semibold tracking-tight">Stats{year && <span className="font-normal text-stone-500"> · {year}</span>}</h1>
-          <Link href="/watches" className="shrink-0 text-sm text-stone-600 underline dark:text-stone-400">Watch log →</Link>
+          <span className="flex shrink-0 gap-3 text-sm">
+            <Link href="/stats/value" className="text-stone-600 underline dark:text-stone-400">Value</Link>
+            <Link href="/watches" className="text-stone-600 underline dark:text-stone-400">Watch log →</Link>
+          </span>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-stone-600 dark:text-stone-400">Count:</span>

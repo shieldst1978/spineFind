@@ -43,6 +43,9 @@ next-env.d.ts
 # Import reports (contain personal viewing data)
 /reports/
 
+# Viewing and billing exports from streaming platforms
+/platform_exports/
+
 # Personal data-review checklists
 /data-corrections.md
 /anote-comparison.md

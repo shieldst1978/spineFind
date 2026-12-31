@@ -442,3 +442,41 @@ export const tvSeen = pgTable(
   },
   (t) => [primaryKey({ columns: [t.tmdbTvId, t.seasonNumber, t.episodeNumber] })],
 );
+/**
+ * Something you pay for: a streaming service, or one part of a bundle such as Sky (bundle = "Sky").
+ * role: "service" counts against the watches on its formats; "extra" (Multiscreen, HD) has its cost
+ * shared across the bundle's other parts; "untracked" (sport) is paid for but never logged.
+ */
+export const subscriptions = pgTable("subscriptions", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  bundle: text("bundle"),
+  role: text("role").notNull().default("service"),
+  /** Last day paid for; null while it's still running. */
+  endedOn: date("ended_on"),
+  notes: text("notes"),
+  ...timestamps,
+});
+
+/** A subscription's monthly price from a date on; the first one is when it started. */
+export const subscriptionPrices = pgTable(
+  "subscription_prices",
+  {
+    subscriptionId: integer("subscription_id").notNull().references(() => subscriptions.id, { onDelete: "cascade" }),
+    fromDate: date("from_date").notNull(),
+    monthlyPence: integer("monthly_pence").notNull(),
+    /** A guess (e.g. a standalone price for a part of a bundle) until the real figure is known. */
+    estimated: boolean("estimated").notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.subscriptionId, t.fromDate] })],
+);
+
+/** The viewing formats a subscription pays for, e.g. Sky Cinema → Sky Movies, Paramount +. */
+export const subscriptionFormats = pgTable(
+  "subscription_formats",
+  {
+    subscriptionId: integer("subscription_id").notNull().references(() => subscriptions.id, { onDelete: "cascade" }),
+    formatId: integer("format_id").notNull().references(() => viewingFormats.id),
+  },
+  (t) => [primaryKey({ columns: [t.subscriptionId, t.formatId] })],
+);
