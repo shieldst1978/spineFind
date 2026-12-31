@@ -40,6 +40,7 @@ export default async function SeenPage({ searchParams }: PageProps<"/seen">) {
   return (
     <main className="mx-auto w-full min-w-0 max-w-2xl flex-1 space-y-4 px-4 py-6">
       <header className="space-y-2">
+        <Link href="/manage" className="text-sm text-stone-600 underline dark:text-stone-400">← Manage</Link>
         <h1 className="text-2xl font-semibold tracking-tight">Seen before?</h1>
         <p className="text-sm text-stone-600 dark:text-stone-400">
           Films you own with no watch in your log. Your log starts in 2009, so tick any you saw before then (or just never logged).

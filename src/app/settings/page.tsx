@@ -29,7 +29,8 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
 
   return (
     <main className="mx-auto w-full min-w-0 max-w-xl flex-1 space-y-5 px-4 py-6">
-      <header>
+      <header className="space-y-2">
+        <Link href="/manage" className="text-sm text-stone-600 underline dark:text-stone-400">← Manage</Link>
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
       </header>
 

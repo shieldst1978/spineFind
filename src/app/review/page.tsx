@@ -27,6 +27,7 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
   return (
     <main className="mx-auto w-full min-w-0 max-w-2xl flex-1 space-y-5 px-4 py-6">
       <header className="space-y-2">
+        <Link href="/manage" className="text-sm text-stone-600 underline dark:text-stone-400">← Manage</Link>
         <h1 className="text-2xl font-semibold tracking-tight">Review matches</h1>
         <p className="text-sm text-stone-600 dark:text-stone-400">
           {counts.review} to check · {counts.unmatched} not found · {counts.done} decided. Linking a film gives it cast, crew, genres and poster.

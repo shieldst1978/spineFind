@@ -9,12 +9,12 @@ import {
 
 const text = (v: FormDataEntryValue | null) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "");
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const PAGE = "/stats/value";
+const PAGE = "/manage/subscriptions";
 
-function back(form: FormData, extra: Record<string, string> = {}): never {
-  const p = text(form.get("period"));
-  const q = new URLSearchParams({ ...(/^(12m|\d{4})$/.test(p) && p !== "12m" ? { period: p } : {}), ...extra });
+function back(_form: FormData, extra: Record<string, string> = {}): never {
+  const q = new URLSearchParams(extra);
   revalidatePath(PAGE);
+  revalidatePath("/stats/value");
   redirect(q.size ? `${PAGE}?${q}` : PAGE);
 }
 

@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import Link from "next/link";
 import { Nav } from "@/components/nav";
 import { PullToRefresh } from "@/components/pull-to-refresh";
 import "./globals.css";
@@ -34,13 +33,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <PullToRefresh />
         {children}
         <footer className="mx-auto w-full max-w-5xl space-y-2 px-4 py-6 text-xs text-stone-500">
-          <p className="flex flex-wrap gap-x-4">
-            <Link href="/stats" className="inline-block py-1 text-sm underline">Stats</Link>
-            <Link href="/watchlist" className="inline-block py-1 text-sm underline">Watchlist</Link>
-            <Link href="/seen" className="inline-block py-1 text-sm underline">Seen before?</Link>
-            <Link href="/review" className="inline-block py-1 text-sm underline">Review matches</Link>
-            <Link href="/settings" className="inline-block py-1 text-sm underline">Settings</Link>
-          </p>
           <p>
           Film data and posters from{" "}
           <a href="https://www.themoviedb.org" className="underline" target="_blank" rel="noreferrer">TMDB</a>.
