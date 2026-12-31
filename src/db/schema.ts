@@ -480,3 +480,29 @@ export const subscriptionFormats = pgTable(
   },
   (t) => [primaryKey({ columns: [t.subscriptionId, t.formatId] })],
 );
+
+/**
+ * Films from a streaming service's viewing history, waiting for you to say whether you watched them
+ * (others may share the profile). Added ones become watches; "not me" ones are kept so a re-import skips them.
+ */
+export const importCandidates = pgTable(
+  "import_candidates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** e.g. "netflix". */
+    source: text("source").notNull(),
+    /** The title as the service shows it. */
+    title: text("title").notNull(),
+    watchedOn: date("watched_on").notNull(),
+    formatId: integer("format_id").notNull().references(() => viewingFormats.id),
+    /** TMDB films it might be, best first: [{ tmdbId, title, year, posterPath, via }]. */
+    candidates: jsonb("candidates").notNull().default(sql`'[]'::jsonb`),
+    /** e.g. "You logged it on 22 Jan 2016 (Plex)". */
+    note: text("note"),
+    /** pending | added | dismissed */
+    status: text("status").notNull().default("pending"),
+    watchId: uuid("watch_id").references(() => watches.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("import_candidates_unique_idx").on(t.source, t.title, t.watchedOn)],
+);

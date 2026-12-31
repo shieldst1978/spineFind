@@ -5,7 +5,8 @@ import { listDecisions, listReviews, REVIEW_PAGE_SIZE, type ReviewCandidate, typ
 import { withBase } from "@/lib/base-path";
 import { normaliseTitle } from "@/lib/match-key";
 import { getMovie, searchMovies, tmdbEnabled } from "@/lib/tmdb";
-import { confirmMatch, markAsTv, rejectMatch, reopenMatch } from "./actions";
+import { IMPORT_PAGE, importsPending, listImports, type ImportRow } from "@/db/imports";
+import { acceptImportFilm, confirmMatch, dismissImportFilm, markAsTv, rejectMatch, reopenImportFilm, reopenMatch } from "./actions";
 
 export const metadata: Metadata = { title: "Review matches · SpineFind" };
 
@@ -20,7 +21,8 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
   const sp: SP = await searchParams;
   const page = Math.max(1, Number(one(sp.page)) || 1);
   const matchedView = one(sp.view) === "matched";
-  const { entries, total, counts } = await listReviews(matchedView ? 1 : page);
+  const importView = one(sp.view) === "netflix";
+  const [{ entries, total, counts }, pendingImports] = await Promise.all([listReviews(matchedView || importView ? 1 : page), importsPending()]);
 
   return (
     <main className="mx-auto w-full min-w-0 max-w-2xl flex-1 space-y-5 px-4 py-6">
@@ -31,12 +33,15 @@ export default async function ReviewPage({ searchParams }: PageProps<"/review">)
           Leaving one unlinked is fine; it just won&apos;t have those details.
         </p>
         <nav className="flex gap-1" aria-label="Review views">
-          <Link href="/review" className={tab(!matchedView)} aria-current={!matchedView ? "page" : undefined}>To review</Link>
+          <Link href="/review" className={tab(!matchedView && !importView)} aria-current={!matchedView && !importView ? "page" : undefined}>To review</Link>
           <Link href="/review?view=matched" className={tab(matchedView)} aria-current={matchedView ? "page" : undefined}>Matched</Link>
+          <Link href="/review?view=netflix" className={tab(importView)} aria-current={importView ? "page" : undefined}>
+            From Netflix{pendingImports > 0 && ` (${pendingImports})`}
+          </Link>
         </nav>
       </header>
 
-      {matchedView ? <MatchedList sp={sp} page={page} /> : (
+      {importView ? <ImportList sp={sp} page={page} /> : matchedView ? <MatchedList sp={sp} page={page} /> : (
         <>
           <ToReview sp={sp} page={page} entries={entries} />
           <Pager page={page} pages={Math.max(1, Math.ceil(total / REVIEW_PAGE_SIZE))} href={(n) => `/review?page=${n}`} />
@@ -211,6 +216,103 @@ function ReviewCard({ entry: e, page, searched, query }: { entry: ReviewEntry; p
           </button>
         </form>
       </div>
+    </li>
+  );
+}
+
+/** Films from Netflix viewing history: did you watch it (and which film is it), or was it someone else? */
+async function ImportList({ sp, page }: { sp: SP; page: number }) {
+  const done = one(sp.done) === "1";
+  const { rows, pending, decided } = await listImports(page, done);
+  const searchFor = one(sp.for);
+  const query = one(sp.q).trim();
+  const searched = searchFor && query && tmdbEnabled() ? await tmdbSearch(query) : [];
+  const added = one(sp.added).slice(0, 120);
+  const pages = Math.max(1, Math.ceil((done ? decided : pending) / IMPORT_PAGE));
+  const base = { view: "netflix", ...(done ? { done: "1" } : {}) };
+  return (
+    <>
+      <p className="text-sm text-stone-600 dark:text-stone-400">
+        Films in your Netflix history that aren&apos;t in your film log on that date. Someone else may have watched some on your profile:
+        <strong> I watched it</strong> logs it on Netflix that day; <strong>Not me</strong> leaves it out.
+      </p>
+      <nav className="flex gap-1" aria-label="Netflix views">
+        <Link href="/review?view=netflix" className={tab(!done)} aria-current={!done ? "page" : undefined}>To decide ({pending})</Link>
+        <Link href="/review?view=netflix&done=1" className={tab(done)} aria-current={done ? "page" : undefined}>Decided ({decided})</Link>
+      </nav>
+      {added && <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">Logged {added}.</p>}
+      {rows.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-stone-300 p-6 text-center text-stone-600 dark:border-stone-700 dark:text-stone-400">
+          {done ? "Nothing decided yet." : "All done. Nothing left from Netflix."}
+        </p>
+      ) : done ? (
+        <ul className="divide-y divide-stone-200 rounded-xl border border-stone-200 bg-white dark:divide-stone-800 dark:border-stone-800 dark:bg-stone-900">
+          {rows.map((r) => (
+            <li key={r.id} className="flex items-center gap-3 p-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium break-words">{r.title}</p>
+                <p className="text-xs text-stone-500">{dateText(r.watchedOn)} · {r.status === "added" ? "logged" : "not me"}</p>
+              </div>
+              <form action={reopenImportFilm.bind(null, r.id)}>
+                <input type="hidden" name="done" value="1" />
+                <input type="hidden" name="page" value={page} />
+                <button type="submit" className="shrink-0 rounded-lg border border-stone-300 px-3 py-2 text-sm dark:border-stone-700">Undo</button>
+              </form>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ul className="space-y-4">
+          {rows.map((r) => <ImportCard key={r.id} r={r} page={page} searched={searchFor === r.id ? searched : null} query={searchFor === r.id ? query : ""} />)}
+        </ul>
+      )}
+      <Pager page={page} pages={pages} href={(n) => `/review?${new URLSearchParams({ ...base, page: String(n) })}`} />
+    </>
+  );
+}
+
+const dateText = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
+function ImportCard({ r, page, searched, query }: { r: ImportRow; page: number; searched: ReviewCandidate[] | null; query: string }) {
+  const options = searched ?? r.candidates;
+  return (
+    <li id={r.id} className="rounded-xl border border-stone-200 bg-white p-4 dark:border-stone-800 dark:bg-stone-900">
+      <div className="mb-3">
+        <h2 className="font-semibold break-words">{r.title}</h2>
+        <p className="text-sm text-stone-600 dark:text-stone-400">{r.format} · {dateText(r.watchedOn)}</p>
+        {r.note && <p className="text-xs text-stone-500">{r.note}</p>}
+      </div>
+      <form action={acceptImportFilm.bind(null, r.id)} className="space-y-2">
+        <input type="hidden" name="page" value={page} />
+        {options.length > 0 ? (
+          <fieldset className="space-y-1.5">
+            <legend className="mb-1 text-xs text-stone-500">Which film?</legend>
+            {options.slice(0, 6).map((c, i) => (
+              <label key={c.tmdbId} className="flex cursor-pointer items-center gap-3 rounded-lg border border-stone-200 p-2 has-[:checked]:border-stone-900 dark:border-stone-700 dark:has-[:checked]:border-stone-100">
+                <input type="radio" name="pick" value={c.tmdbId} defaultChecked={i === 0} className="size-4 shrink-0" />
+                {c.posterPath ? (
+                  <Image src={`https://image.tmdb.org/t/p/w92${c.posterPath}`} alt="" width={36} height={54} className="h-[54px] w-9 shrink-0 rounded-sm object-cover" />
+                ) : <span className="h-[54px] w-9 shrink-0 rounded-sm bg-stone-200 dark:bg-stone-700" />}
+                <span className="min-w-0 text-sm break-words">{c.title} <span className="text-stone-500">({c.year ?? "?"})</span></span>
+              </label>
+            ))}
+            <label className="flex cursor-pointer items-center gap-3 p-2 text-sm text-stone-600 dark:text-stone-400">
+              <input type="radio" name="pick" value="none" className="size-4 shrink-0" /> None of these: log it as titled, unlinked
+            </label>
+          </fieldset>
+        ) : <input type="hidden" name="pick" value="none" />}
+        <div className="flex gap-2">
+          <button type="submit" className="flex-1 rounded-lg bg-stone-900 px-3 py-2 text-sm font-medium text-white dark:bg-stone-100 dark:text-stone-900">I watched it</button>
+          <button type="submit" formAction={dismissImportFilm.bind(null, r.id)} className="flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm dark:border-stone-700">Not me</button>
+        </div>
+      </form>
+      <form action={withBase(`/review#${r.id}`)} className="mt-2 flex gap-2">
+        <input type="hidden" name="view" value="netflix" />
+        <input type="hidden" name="for" value={r.id} />
+        {page > 1 && <input type="hidden" name="page" value={page} />}
+        <input type="search" name="q" defaultValue={query || r.title} aria-label={`Search TMDB for ${r.title}`} className={field} />
+        <button type="submit" className="shrink-0 rounded-lg border border-stone-300 px-3 py-2 text-sm dark:border-stone-700">Search</button>
+      </form>
     </li>
   );
 }

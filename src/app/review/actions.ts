@@ -9,6 +9,7 @@ import { relinkSeen } from "@/db/film-link";
 import { films, tmdbMatches } from "@/db/schema";
 import { text } from "@/lib/form-values";
 import { getMovieFull } from "@/lib/tmdb";
+import { acceptImport, dismissImport, reopenImport } from "@/db/imports";
 
 const backTo = (form: FormData) => {
   const page = text(form.get("page"));
@@ -94,4 +95,36 @@ export async function rejectMatch(matchKey: string, form: FormData) {
   await db.update(tmdbMatches).set({ status: "rejected", tmdbId: null, method: "none of these, said you", checkedAt: new Date() }).where(eq(tmdbMatches.matchKey, matchKey));
   revalidatePath("/review");
   redirect(backTo(form));
+}
+
+// ---- Films from a service's viewing history (Review → From Netflix)
+
+const importsBack = (form: FormData, extra: Record<string, string> = {}) => {
+  const page = text(form.get("page"));
+  const q = new URLSearchParams({ view: "netflix", ...(/^\d+$/.test(page) && page !== "1" ? { page } : {}), ...(text(form.get("done")) ? { done: "1" } : {}), ...extra });
+  return `/review?${q}`;
+};
+const UUID = /^[0-9a-f-]{36}$/i;
+
+/** "I watched it" as the TMDB film picked (pick=none keeps the title unlinked). */
+export async function acceptImportFilm(id: string, form: FormData) {
+  if (!UUID.test(id)) redirect(importsBack(form));
+  const pick = text(form.get("pick"));
+  const title = await acceptImport(id, /^\d+$/.test(pick) ? Number(pick) : null);
+  revalidatePath("/watches");
+  revalidatePath("/review");
+  redirect(importsBack(form, title ? { added: title } : {}));
+}
+
+export async function dismissImportFilm(id: string, form: FormData) {
+  if (UUID.test(id)) await dismissImport(id);
+  revalidatePath("/review");
+  redirect(importsBack(form));
+}
+
+export async function reopenImportFilm(id: string, form: FormData) {
+  if (UUID.test(id)) await reopenImport(id);
+  revalidatePath("/watches");
+  revalidatePath("/review");
+  redirect(importsBack(form));
 }

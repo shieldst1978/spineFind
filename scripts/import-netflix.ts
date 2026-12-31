@@ -7,13 +7,16 @@
  * Netflix titles are "Show: Season 2: Episode name" (or "Show: Limited Series: …", "Show: Episode name"). Each show
  * is found on TMDB and each episode matched by name within its season (by number for "Episode 4"). Skipped: episodes
  * already logged within a day of the same date, repeats in the file, and shows TMDB files under Kids (others in the
- * house watching on the same profile) unless --include-kids. Films are left alone: most are logged already, and
- * reports/netflix-films-*.txt lists the rest for review. A report of every decision goes to reports/netflix-import.txt.
+ * house watching on the same profile) unless --include-kids. With --films, films not in the film log within two days
+ * of the Netflix date go to Review → From Netflix, with their likely TMDB films, for you to say yes or no to.
+ * A report of every decision goes to reports/netflix-import.txt.
  */
 import fs from "node:fs";
 import { sql } from "drizzle-orm";
 import { createDb } from "../src/db/client";
-import { getTvSeason, getTvShow, searchTv, type TvShowFull } from "../src/lib/tmdb";
+import { importCandidates } from "../src/db/schema";
+import { getTvSeason, getTvShow, searchMovies, searchTv, type TvShowFull } from "../src/lib/tmdb";
+import { matchFilm } from "../src/lib/tmdb-match";
 
 const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith("--")));
@@ -73,7 +76,12 @@ async function main() {
     const parts = r.title.split(": ");
     for (let k = 1; k < parts.length; k++) prefixCount.set(parts.slice(0, k).join(": "), (prefixCount.get(parts.slice(0, k).join(": ")) ?? 0) + 1);
   }
-  const eps = rows.map((r) => parse(r, prefixCount)).filter((e): e is Ep => !!e);
+  const parsed = rows.map((r) => ({ r, ep: parse(r, prefixCount) }));
+  const eps = parsed.flatMap((p) => (p.ep ? [p.ep] : []));
+  /** Films: rows that aren't episodes, and "episodes" with no season that matched nothing (Luther: The Fallen Sun). */
+  const filmRows = parsed.filter((p) => !p.ep).map((p) => p.r);
+  /** Of those, the ones that looked like episodes: queued only if TMDB has a film of exactly that title. */
+  const tvFilmRows = new Set<Row>();
   console.log(`${rows.length} rows: ${eps.length} look like TV episodes`);
 
   // Shows: TMDB search per name (name match first, else the most-voted result), with every season's episodes.
@@ -180,7 +188,11 @@ async function main() {
     }
     if (!show) { unmatched.push(`${ep.row.date} ${ep.row.title} (no TMDB show "${ep.show}")`); continue; }
     if (show.genres.includes("Kids") && !flags.has("--include-kids")) { kidsShows.add(show.name); continue; }
-    if (!m) { unmatched.push(`${ep.row.date} ${ep.row.title} (not found in ${show.name})`); continue; }
+    if (!m) {
+      unmatched.push(`${ep.row.date} ${ep.row.title} (not found in ${show.name})`);
+      if (ep.season == null && !/: (?:Episode|Chapter|Part) /.test(ep.row.title)) tvFilmRows.add(ep.row);
+      continue;
+    }
     const key = `${m.tmdbTvId}|${m.seasonNumber}|${m.episodeNumber}|${ep.row.date}`;
     if (seenKey.has(key)) { repeats++; continue; }
     seenKey.add(key);
@@ -211,7 +223,41 @@ async function main() {
                   ${sql.param(toAdd.map((a) => a.episodeNumber))}::int[], ${sql.param(toAdd.map((a) => a.date))}::text[]) as x(t, s, e, d)`);
     console.log(`added ${toAdd.length} TV watches`);
   }
+  if (flags.has("--films")) await queueFilms(db, [...filmRows, ...tvFilmRows], tvFilmRows, netflix, dryRun);
   await client.close();
+}
+
+/** Films to Review → From Netflix: those not in the film log within two days of the Netflix date. */
+async function queueFilms(db: ReturnType<typeof createDb>["db"], filmRows: Row[], strict: Set<Row>, formatId: number, dryRun: boolean) {
+  const logged = (await db.execute<{ title: string; tmdb_id: number | null; d: string; fmt: string }>(sql`
+    select w.title, w.tmdb_id, w.watched_on::text d, f.name fmt from watches w join viewing_formats f on f.id = w.format_id`)).rows;
+  const near = (a: string, b: string) => Math.abs(new Date(a).getTime() - new Date(b).getTime()) <= 2 * 864e5;
+  const queued: string[] = [];
+  let skipped = 0;
+  for (const r of filmRows) {
+    if (!norm(r.title) || r.title.startsWith(": ")) continue;
+    const match = await matchFilm(r.title, null).catch(() => null);
+    let candidates = (match?.candidates ?? []).map((c) => ({ tmdbId: c.tmdbId, title: c.title, year: c.year, posterPath: c.posterPath, via: c.via }));
+    if (!candidates.length) {
+      candidates = (await searchMovies(r.title).catch(() => [])).slice(0, 5)
+        .map((c) => ({ tmdbId: c.tmdbId, title: c.title, year: c.year, posterPath: c.posterPath, via: "search" }));
+    }
+    // Same-title suggestions only: a looser one must not decide "already logged" (Super Mario ≠ Cliff Booth).
+    const ids = new Set(candidates.filter((c) => norm(c.title) === norm(r.title)).map((c) => c.tmdbId));
+    if (strict.has(r) && !ids.size) continue;
+    const sameFilm = logged.filter((w) => norm(w.title) === norm(r.title) || (w.tmdb_id != null && ids.has(Number(w.tmdb_id))));
+    if (sameFilm.some((w) => near(w.d, r.date))) { skipped++; continue; }
+    const other = sameFilm.sort((a, b) => b.d.localeCompare(a.d)).slice(0, 3)
+      .map((w) => `${new Date(w.d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} (${w.fmt})`);
+    const note = other.length ? `You've logged it on ${other.join(", ")}` : null;
+    queued.push(`${r.date} ${r.title} → ${candidates[0] ? `${candidates[0].title} (${candidates[0].year})` : "no TMDB match"}${note ? `  [${note}]` : ""}`);
+    if (dryRun) continue;
+    await db.insert(importCandidates)
+      .values({ source: "netflix", title: r.title, watchedOn: r.date, formatId, candidates, note })
+      .onConflictDoNothing();
+  }
+  console.log(`films: ${queued.length} ${dryRun ? "would go" : "sent"} to Review → From Netflix; ${skipped} already logged`);
+  fs.appendFileSync("reports/netflix-import.txt", ["", `FILMS FOR REVIEW (${queued.length})`, ...queued].join("\n"));
 }
 
 function romanToInt(s: string): number {
