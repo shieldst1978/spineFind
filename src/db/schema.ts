@@ -237,6 +237,8 @@ export const reviewFlags = pgTable("review_flags", {
  * the "Plex" viewing format for a Plex film. TV items are null. (The disc_* names
  * predate Plex: read them as "watches of this copy".)
  */
+// Per item, not grouped over all items: a lateral count lets a lookup of some items (a Shelf page) touch only
+// those, where GROUP BY i.id worked out every item each time (972 ms → 2 ms for a page, Dec 2026).
 export const itemWatchStatus = pgView("item_watch_status", {
   itemId: uuid("item_id").notNull(),
   watched: boolean("watched"),
@@ -247,16 +249,18 @@ export const itemWatchStatus = pgView("item_watch_status", {
     i.id as item_id,
     case
       when i.item_type <> 'film' then null
-      else i.watched_before_logging or count(w.id) > 0
+      else i.watched_before_logging or w.n > 0
     end as watched,
-    count(w.id)::int as disc_watch_count,
-    max(w.watched_on) as last_disc_watch
+    w.n::int as disc_watch_count,
+    w.last as last_disc_watch
   from items i
-  left join watches w
-    on w.film_key = i.film_key
-    and w.format_id in (select id from viewing_formats
-      where case when i.format::text = 'Plex' then lower(name) = 'plex' else kind = 'disc' end)
-  group by i.id
+  cross join lateral (
+    select count(*) as n, max(w.watched_on) as last
+    from watches w
+    where w.film_key = i.film_key
+      and w.format_id in (select id from viewing_formats
+        where case when i.format::text = 'Plex' then lower(name) = 'plex' else kind = 'disc' end)
+  ) w
 `);
 
 
